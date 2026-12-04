@@ -214,6 +214,7 @@ namespace {
 	require __DIR__ . '/../includes/classes/Driver/Recaptcha.php';
 	require __DIR__ . '/../includes/classes/Singleton.php';
 	require __DIR__ . '/../includes/classes/Settings.php';
+	require __DIR__ . '/../includes/classes/Config.php';
 	require __DIR__ . '/../includes/classes/Challenge.php';
 	require __DIR__ . '/../includes/classes/GravityForms.php';
 	require __DIR__ . '/../includes/classes/GravityField.php';
@@ -436,5 +437,36 @@ namespace {
 	check( ! $cf7->validate( new WPCF7_Validation() )->is_valid(), 'CF7 rejects a token the provider refuses' );
 	check( [ 'your-email' => 'a@example.org' ] === $cf7->posted_data( [ 'your-email' => 'a@example.org', 'form_challenge_token' => 'secret' ] ), 'CF7 mail and storage never receive the token' );
 	$_POST = [];
+
+	// wp-config.php constants and environment variables (e.g. a Bedrock .env) override saved settings.
+	$GLOBALS['challenge_options'] = [ 'driver' => 'turnstile', 'turnstile_site' => 'saved', 'cap_site' => 'saved-site', 'cap_secret' => 'saved-secret', 'gf_all' => 1 ];
+	putenv( 'CHALLENGE_PROVIDER=cap' );
+	putenv( 'CHALLENGE_CAP_SERVER=https://cap.example.test/' );
+	putenv( 'CHALLENGE_CAP_SITE_KEY=env-site' );
+	putenv( 'CHALLENGE_CAP_SECRET_KEY=env-secret' );
+	putenv( 'CHALLENGE_GRAVITY_FORMS_ALL=false' );
+	putenv( 'CHALLENGE_TURNSTILE_SITE_KEY=' );
+	$_ENV['CHALLENGE_CAP_DISPLAY'] = 'visible';
+	$options = \Eighteen73\Challenge\Settings::options();
+	check( 'cap' === $options['driver'] && 'https://cap.example.test' === $options['cap_server'] && 'env-site' === $options['cap_site'] && 'env-secret' === $options['cap_secret'] && 'visible' === $options['cap_display'], 'environment variables override saved settings' );
+	check( 0 === $options['gf_all'], 'boolean environment values are parsed' );
+	check( 'saved' === $options['turnstile_site'], 'empty environment values are treated as unset' );
+	check( \Eighteen73\Challenge\Challenge::instance()->active(), 'Cap can be configured entirely from the environment' );
+	define( 'CHALLENGE_CAP_SITE_KEY', 'constant-site' );
+	check( 'constant-site' === \Eighteen73\Challenge\Settings::options()['cap_site'], 'wp-config.php constants take precedence over the environment' );
+	$saved = $settings->sanitize( [ 'driver' => 'recaptcha_v2', 'cap_site' => 'posted', 'cap_secret' => 'posted', 'clear_cap_secret' => 1, 'turnstile_site' => 'posted' ] );
+	check( 'turnstile' === $saved['driver'] && 'saved-site' === $saved['cap_site'] && 'saved-secret' === $saved['cap_secret'] && 1 === $saved['gf_all'], 'saving keeps stored values for overridden settings' );
+	check( ! isset( $saved['cap_server'] ) && 'posted' === $saved['turnstile_site'], 'override values are never written to the database, while other settings still save' );
+	putenv( 'CHALLENGE_CAP_SERVER=http://insecure.example.test' );
+	putenv( 'CHALLENGE_RECAPTCHA_V3_THRESHOLD=2' );
+	putenv( 'CHALLENGE_PROVIDER=unknown' );
+	$invalid = \Eighteen73\Challenge\Config::invalid();
+	check( [ 'driver', 'cap_server', 'threshold' ] === array_keys( $invalid ), 'invalid overrides are reported' );
+	$options = \Eighteen73\Challenge\Settings::options();
+	check( 'turnstile' === $options['driver'] && ! isset( $options['cap_server'] ) && '0.5' === $options['threshold'], 'invalid overrides fall back to saved settings' );
+	foreach ( \Eighteen73\Challenge\Config::NAMES as $name ) {
+		putenv( $name );
+	}
+	unset( $_ENV['CHALLENGE_CAP_DISPLAY'] );
 	print "Provider, settings and integration verification checks passed.\n";
 }

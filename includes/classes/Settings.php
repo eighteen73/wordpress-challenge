@@ -44,8 +44,13 @@ class Settings {
 		}
 	}
 
-	/** Return saved provider options with defaults. */
+	/** Return effective provider options: saved settings with defaults, then wp-config.php or environment overrides. */
 	public static function options(): array {
+		return array_merge( self::stored(), Config::overrides() );
+	}
+
+	/** Return saved provider options with defaults, ignoring overrides. */
+	public static function stored(): array {
 		$value = get_option( self::OPTION, [] );
 		return array_merge(
 			[
@@ -133,8 +138,13 @@ class Settings {
 	 * @return array Sanitised settings.
 	 */
 	public function sanitize( $input ): array {
-		$old            = self::options();
-		$input          = is_array( $input ) ? $input : [];
+		$old       = self::stored();
+		$input     = is_array( $input ) ? $input : [];
+		$overrides = Config::overrides();
+		// Overridden controls are disabled, so ignore anything submitted for them and keep the saved value.
+		foreach ( array_keys( $overrides ) as $key ) {
+			unset( $input[ $key ], $input[ 'clear_' . $key ] );
+		}
 		$next           = $old;
 		$next['driver'] = isset( self::DRIVERS[ $input['driver'] ?? '' ] ) ? $input['driver'] : 'cap';
 		if ( $this->gravity_forms_available() ) {
@@ -178,20 +188,38 @@ class Settings {
 			$score             = filter_var( $input['threshold'], FILTER_VALIDATE_FLOAT );
 			$next['threshold'] = false !== $score && $score >= 0 && $score <= 1 ? (string) $score : '0.5';
 		}
+		foreach ( array_keys( $overrides ) as $key ) {
+			if ( array_key_exists( $key, $old ) ) {
+				$next[ $key ] = $old[ $key ];
+			} else {
+				unset( $next[ $key ] );
+			}
+		}
 		return $next;
 	}
 
 	/**
-	 * Render a native control or provider selector.
+	 * Render a native control, then explain any wp-config.php or environment override.
 	 *
 	 * @param array $args Registered settings field arguments.
 	 */
 	public function field( array $args ): void {
-		$name    = $args['name'];
-		$options = self::options();
-		$id      = 'form-challenge-' . $name;
+		$this->control( $args['name'] );
+		$this->config_description( $args['name'] );
+	}
+
+	/**
+	 * Render a native control or provider selector, disabled when overridden.
+	 *
+	 * @param string $name Setting key.
+	 */
+	private function control( string $name ): void {
+		$options  = self::options();
+		$id       = 'form-challenge-' . $name;
+		$locked   = array_key_exists( $name, Config::overrides() );
+		$disabled = disabled( $locked, true, false );
 		if ( 'driver' === $name ) {
-			printf( '<select id="%s" name="%s[driver]">', esc_attr( $id ), esc_attr( self::OPTION ) );
+			printf( '<select id="%s" name="%s[driver]" %s>', esc_attr( $id ), esc_attr( self::OPTION ), $disabled ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core attribute helper.
 			foreach ( self::DRIVERS as $value => $label ) {
 				printf( '<option value="%s" %s>%s</option>', esc_attr( $value ), selected( $options['driver'], $value, false ), esc_html( $label ) );
 			}
@@ -199,17 +227,17 @@ class Settings {
 			return;
 		}
 		if ( 'gf_all' === $name ) {
-			printf( '<label><input type="checkbox" name="%s[gf_all]" value="1" %s> %s</label>', esc_attr( self::OPTION ), checked( $options['gf_all'], 1, false ), esc_html__( 'Protect every Gravity Form unless it has a Challenge field for inline placement.', 'challenge' ) );
+			printf( '<label><input type="checkbox" name="%s[gf_all]" value="1" %s %s> %s</label>', esc_attr( self::OPTION ), checked( $options['gf_all'], 1, false ), $disabled, esc_html__( 'Protect every Gravity Form unless it has a Challenge field for inline placement.', 'challenge' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core attribute helper.
 			echo '<p class="description">' . esc_html__( 'When unchecked, only forms with a Challenge field are protected.', 'challenge' ) . '</p>';
 			return;
 		}
 		if ( 'cf7_all' === $name ) {
-			printf( '<label><input type="checkbox" name="%s[cf7_all]" value="1" %s> %s</label>', esc_attr( self::OPTION ), checked( $options['cf7_all'], 1, false ), esc_html__( 'Protect every Contact Form 7 form, placing the widget before its submit button.', 'challenge' ) );
+			printf( '<label><input type="checkbox" name="%s[cf7_all]" value="1" %s %s> %s</label>', esc_attr( self::OPTION ), checked( $options['cf7_all'], 1, false ), $disabled, esc_html__( 'Protect every Contact Form 7 form, placing the widget before its submit button.', 'challenge' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core attribute helper.
 			echo '<p class="description">' . esc_html__( 'Add a [challenge] form-tag to choose the widget position. When unchecked, only forms with a [challenge] form-tag are protected.', 'challenge' ) . '</p>';
 			return;
 		}
 		if ( 'cap_display' === $name ) {
-			printf( '<select id="%s" name="%s[cap_display]">', esc_attr( $id ), esc_attr( self::OPTION ) );
+			printf( '<select id="%s" name="%s[cap_display]" %s>', esc_attr( $id ), esc_attr( self::OPTION ), $disabled ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core attribute helper.
 			foreach (
 				[
 					'floating' => __( 'Floating', 'challenge' ),
@@ -224,15 +252,16 @@ class Settings {
 		}
 		$secret = str_ends_with( $name, '_secret' );
 		printf(
-			'<input class="regular-text" id="%s" type="%s" name="%s[%s]" value="%s" %s />',
+			'<input class="regular-text" id="%s" type="%s" name="%s[%s]" value="%s" %s %s />',
 			esc_attr( $id ),
 			$secret ? 'password' : ( 'threshold' === $name ? 'number' : ( 'cap_server' === $name ? 'url' : 'text' ) ),
 			esc_attr( self::OPTION ),
 			esc_attr( $name ),
 			$secret ? '' : esc_attr( $options[ $name ] ?? '' ),
-			'threshold' === $name ? 'min="0" max="1" step="0.1"' : ''
+			'threshold' === $name ? 'min="0" max="1" step="0.1"' : '',
+			$disabled // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core attribute helper.
 		);
-		if ( $secret && ! empty( $options[ $name ] ) ) {
+		if ( $secret && ! $locked && ! empty( $options[ $name ] ) ) {
 			echo '<p class="description">' . esc_html__( 'Saved. Leave blank to keep.', 'challenge' ) . '</p>';
 			printf( '<p><label><input type="checkbox" name="%s[clear_%s]" value="1"> %s</label></p>', esc_attr( self::OPTION ), esc_attr( $name ), esc_html__( 'Remove key', 'challenge' ) );
 		}
@@ -242,6 +271,25 @@ class Settings {
 			echo '<p class="description">' . esc_html__( 'Your Cap instance, e.g. https://cap.example.com. Do not include the site key.', 'challenge' ) . '</p>';
 			echo '<p class="description"><strong>' . esc_html__( 'Where are assets loaded from?', 'challenge' ) . '</strong><br>' . esc_html__( 'Challenges, scripts and WASM are loaded from the URL above if you have set ') . '<code>ENABLE_ASSETS_SERVER=true</code>' . esc_html__( ' on your server. Otherwise they\'ll come from Cap\'s public CDN.', 'challenge' ) . '</p>';
 		}
+	}
+
+	/**
+	 * Explain a control that is overridden, or whose override is ignored as invalid.
+	 *
+	 * @param string $name Setting key.
+	 */
+	private function config_description( string $name ): void {
+		$constant = Config::NAMES[ $name ] ?? '';
+		if ( array_key_exists( $name, Config::overrides() ) ) {
+			/* translators: %s: constant or environment variable name. */
+			$message = __( 'Set by %s in wp-config.php or the environment.', 'challenge' );
+		} elseif ( isset( Config::invalid()[ $name ] ) ) {
+			/* translators: %s: constant or environment variable name. */
+			$message = __( '%s is set in wp-config.php or the environment but is invalid, so it is ignored and the saved setting is used.', 'challenge' );
+		} else {
+			return;
+		}
+		printf( '<p class="description">%s</p>', sprintf( esc_html( $message ), '<code>' . esc_html( $constant ) . '</code>' ) );
 	}
 
 	/** Render the native Settings API form. */
@@ -317,9 +365,20 @@ class Settings {
 		echo '</form></div>';
 	}
 
-	/** Warn administrators until the selected provider is configured. */
+	/** Warn administrators about ignored overrides and until the selected provider is configured. */
 	public function notice(): void {
-		if ( ! current_user_can( 'manage_options' ) || Challenge::instance()->active() ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$invalid = Config::invalid();
+		if ( $invalid ) {
+			printf(
+				'<div class="notice notice-warning"><p>%s <code>%s</code></p></div>',
+				esc_html__( 'Challenge is ignoring invalid values in wp-config.php or the environment:', 'challenge' ),
+				esc_html( implode( ', ', $invalid ) )
+			);
+		}
+		if ( Challenge::instance()->active() ) {
 			return;
 		}
 		printf( '<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>', esc_html__( 'Challenge is not protecting submissions until the selected provider is configured.', 'challenge' ), esc_url( admin_url( 'options-general.php?page=form-challenge' ) ), esc_html__( 'Configure Challenge', 'challenge' ) );
