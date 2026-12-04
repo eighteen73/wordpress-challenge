@@ -47,5 +47,8 @@ class Plugin {
 		if ( class_exists( 'WooCommerce' ) ) {
 			WooCommerce::instance()->setup();
 		}
+		if ( class_exists( 'WPCF7_ContactForm' ) ) {
+			ContactForm7::instance()->setup();
+		}
 	}
 }

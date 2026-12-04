@@ -52,6 +52,7 @@ class Settings {
 				'driver'      => 'cap',
 				'cap_display' => 'floating',
 				'gf_all'      => 1,
+				'cf7_all'     => 1,
 				'threshold'   => '0.5',
 			],
 			is_array( $value ) ? $value : []
@@ -109,6 +110,15 @@ class Settings {
 			add_settings_section( 'form_challenge_gravity_forms', __( 'Gravity Forms', 'challenge' ), '__return_null', 'form-challenge' );
 			add_settings_field( 'gf_all', __( 'Automatic protection', 'challenge' ), [ $this, 'field' ], 'form-challenge', 'form_challenge_gravity_forms', [ 'name' => 'gf_all' ] );
 		}
+		if ( $this->contact_form_7_available() ) {
+			add_settings_section( 'form_challenge_contact_form_7', __( 'Contact Form 7', 'challenge' ), '__return_null', 'form-challenge' );
+			add_settings_field( 'cf7_all', __( 'Automatic protection', 'challenge' ), [ $this, 'field' ], 'form-challenge', 'form_challenge_contact_form_7', [ 'name' => 'cf7_all' ] );
+		}
+	}
+
+	/** Check whether Contact Form 7 is loaded before showing its controls. */
+	private function contact_form_7_available(): bool {
+		return class_exists( 'WPCF7_ContactForm' );
 	}
 
 	/** Check whether Gravity Forms is loaded before showing its controls. */
@@ -129,6 +139,9 @@ class Settings {
 		$next['driver'] = isset( self::DRIVERS[ $input['driver'] ?? '' ] ) ? $input['driver'] : 'cap';
 		if ( $this->gravity_forms_available() ) {
 			$next['gf_all'] = empty( $input['gf_all'] ) ? 0 : 1;
+		}
+		if ( $this->contact_form_7_available() ) {
+			$next['cf7_all'] = empty( $input['cf7_all'] ) ? 0 : 1;
 		}
 		if ( array_key_exists( 'cap_display', $input ) ) {
 			$next['cap_display'] = in_array( $input['cap_display'], [ 'floating', 'visible' ], true ) ? $input['cap_display'] : 'floating';
@@ -190,6 +203,11 @@ class Settings {
 			echo '<p class="description">' . esc_html__( 'When unchecked, only forms with a Challenge field are protected.', 'challenge' ) . '</p>';
 			return;
 		}
+		if ( 'cf7_all' === $name ) {
+			printf( '<label><input type="checkbox" name="%s[cf7_all]" value="1" %s> %s</label>', esc_attr( self::OPTION ), checked( $options['cf7_all'], 1, false ), esc_html__( 'Protect every Contact Form 7 form, placing the widget before its submit button.', 'challenge' ) );
+			echo '<p class="description">' . esc_html__( 'Add a [challenge] form-tag to choose the widget position. When unchecked, only forms with a [challenge] form-tag are protected.', 'challenge' ) . '</p>';
+			return;
+		}
 		if ( 'cap_display' === $name ) {
 			printf( '<select id="%s" name="%s[cap_display]">', esc_attr( $id ), esc_attr( self::OPTION ) );
 			foreach (
@@ -201,7 +219,7 @@ class Settings {
 				printf( '<option value="%s" %s>%s</option>', esc_attr( $value ), selected( $options['cap_display'], $value, false ), esc_html( $label ) );
 			}
 			echo '</select>';
-			echo '<p class="description">' . esc_html__( 'Floating opens on submit; visible displays the widget in the form. A Gravity Forms Challenge field always displays inline.', 'challenge' ) . '</p>';
+			echo '<p class="description">' . esc_html__( 'Floating opens on submit; visible displays the widget in the form. A Gravity Forms Challenge field or Contact Form 7 [challenge] form-tag always displays inline.', 'challenge' ) . '</p>';
 			return;
 		}
 		$secret = str_ends_with( $name, '_secret' );
@@ -239,6 +257,11 @@ class Settings {
 			$places[] = ! empty( $options['gf_all'] )
 				? __( 'Gravity Forms: all public forms, with optional inline placement using the Challenge field.', 'challenge' )
 				: __( 'Gravity Forms: only forms containing a Challenge field.', 'challenge' );
+		}
+		if ( $this->contact_form_7_available() ) {
+			$places[] = ! empty( $options['cf7_all'] )
+				? __( 'Contact Form 7: all forms, with optional inline placement using the [challenge] form-tag.', 'challenge' )
+				: __( 'Contact Form 7: only forms containing a [challenge] form-tag.', 'challenge' );
 		}
 		if ( class_exists( 'WooCommerce' ) ) {
 			$places[] = __( 'WooCommerce: guest classic and Checkout Block checkouts.', 'challenge' );

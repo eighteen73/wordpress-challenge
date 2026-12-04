@@ -236,15 +236,30 @@
 	scan();
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan);
 	new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-submission-type'] });
+	// Tokens are single-use: issue a fresh challenge after the server has verified one.
+	function reset(widget) {
+		setToken(widget, '');
+		if (widget.dataset.challenge === 'cap') widget.querySelector('cap-widget')?.reset();
+		if (widget.dataset.challenge === 'turnstile') window.turnstile?.reset(widget.dataset.widgetId);
+		if (widget.dataset.challenge === 'recaptcha_v2') window.grecaptcha?.reset(Number(widget.dataset.widgetId));
+	}
+
 	if (window.jQuery) {
 		window.jQuery(document.body).on('checkout_error', () => {
 			const widget = document.querySelector('.woocommerce-checkout .form-challenge');
-			if (!widget) return;
-			setToken(widget, '');
-			if (widget.dataset.challenge === 'cap') widget.querySelector('cap-widget')?.reset();
-			if (widget.dataset.challenge === 'turnstile') window.turnstile?.reset(widget.dataset.widgetId);
-			if (widget.dataset.challenge === 'recaptcha_v2') window.grecaptcha?.reset(Number(widget.dataset.widgetId));
+			if (widget) reset(widget);
 		});
 	}
+
+	// Contact Form 7 submits over REST without reloading, then dispatches this on the form.
+	document.addEventListener('wpcf7submit', (event) => {
+		const widget = event.target instanceof HTMLFormElement && formWidget(event.target);
+		if (!widget) return;
+		const response = event.detail?.apiResponse || {};
+		const failed = (response.invalid_fields || []).some((field) => field.field === 'form-challenge');
+		// PHP verifies only otherwise-valid submissions, so field errors leave the token unused.
+		if (response.status === 'validation_failed' && !failed) return;
+		reset(widget);
+	});
 	window.formChallenge = { scan, setToken, showError };
 })();

@@ -8,6 +8,7 @@ Challenge brings one consistent CAPTCHA layer to forms, registration, password-r
 
 - **Your provider, one setup.** Choose Cap, Cloudflare Turnstile or Google reCAPTCHA v2/v3 for the whole website.
 - **Gravity Forms without repetitive setup.** Protect every form automatically, or opt in individual forms with a Challenge field. Includes AJAX, draft saving and resume-link emails.
+- **Contact Form 7 support.** Protect every form automatically, or opt in individual forms and choose the widget position with a `[challenge]` form-tag.
 - **Built for shared agency infrastructure.** Connect client websites to your self-hosted Cap instance, with separate credentials per site and floating or visible widgets.
 - **Beyond the contact form.** Protect native WordPress account journeys, WooCommerce My Account registration/reset requests and guest classic/block checkout.
 - **Practical failure handling.** Inline verification errors and logged fallback for qualifying server-side outages help balance protection and availability.

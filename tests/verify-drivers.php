@@ -117,6 +117,10 @@ namespace Eighteen73\Challenge {
 	function wp_json_encode( $data, $flags = 0 ) {
 		return json_encode( $data, $flags );
 	}
+
+	function esc_attr( $value ) {
+		return htmlspecialchars( $value, ENT_QUOTES );
+	}
 }
 
 namespace {
@@ -147,6 +151,29 @@ namespace {
 	define( 'ABSPATH', '/' );
 	define( 'CHALLENGE_URL', 'https://example.org/wp-content/plugins/challenge/' );
 	class GFForms {}
+
+	class WPCF7_ContactForm {
+		public static ?self $current = null;
+		public function __construct( private int $id, private array $tags = [] ) {}
+		public static function get_current() { return self::$current; }
+		public function id() { return $this->id; }
+		public function scan_form_tags( $cond ) {
+			return array_values( array_filter( $this->tags, static fn( $type ) => $type === $cond['type'] ) );
+		}
+	}
+
+	class WPCF7_Submission {
+		public static ?WPCF7_ContactForm $form = null;
+		public static function get_instance() { return self::$form ? new self() : null; }
+		public function get_contact_form() { return self::$form; }
+	}
+
+	class WPCF7_Validation {
+		public array $invalid = [];
+		public function __construct( private bool $valid = true ) {}
+		public function is_valid() { return $this->valid && ! $this->invalid; }
+		public function invalidate( $context, $message ) { $this->invalid[ $context['name'] ] = $message; }
+	}
 	class GF_Field {}
 
 	class WP_Error {
@@ -192,6 +219,7 @@ namespace {
 	require __DIR__ . '/../includes/classes/GravityField.php';
 	require __DIR__ . '/../includes/classes/WooCommerce.php';
 	require __DIR__ . '/../includes/classes/WordPress.php';
+	require __DIR__ . '/../includes/classes/ContactForm7.php';
 
 	function check( bool $condition, string $case ): void {
 		if ( ! $condition ) {
@@ -377,6 +405,36 @@ namespace {
 	$_POST = [ 'gform_send_resume_link' => [ 1 ], 'gform_resume_email' => 'visitor@example.org' ];
 	$gravity->guard_resume_email();
 	check( '' === $_POST['gform_resume_email'], 'array form IDs cannot bypass the resume-email guard through GF integer coercion' );
+	$_POST = [];
+
+	$cf7 = \Eighteen73\Challenge\ContactForm7::instance();
+	$GLOBALS['challenge_options'] = array_merge( $keys, [ 'driver' => 'turnstile', 'cf7_all' => 1 ] );
+	WPCF7_ContactForm::$current = new WPCF7_ContactForm( 7 );
+	$html = $cf7->form_elements( '<p><label>Email<input type="email" name="your-email"></label></p>' . "\n" . '<p><input class="wpcf7-form-control wpcf7-submit" type="submit" value="Send" /></p>' );
+	check( 1 === preg_match( '~</p>\n<div class="wpcf7-form-control-wrap form-challenge-wrap" data-name="form-challenge"><div class="form-challenge" data-challenge="turnstile" data-context="cf7_7".*</div></div><p><input[^>]+type="submit"~s', $html ), 'automatic CF7 widget sits before the paragraph containing submit' );
+	check( str_ends_with( $cf7->form_elements( '<div><button type="submit">Send</button></div>' ), '</div></div><button type="submit">Send</button></div>' ), 'unwrapped CF7 submit buttons get the widget directly before them' );
+	check( str_ends_with( $cf7->form_elements( '<p>No submit</p>' ), '</div></div>' ), 'forms without a submit control still get a widget' );
+	WPCF7_ContactForm::$current = new WPCF7_ContactForm( 8, [ 'challenge' ] );
+	check( '<p>[challenge]</p>' === $cf7->form_elements( '<p>[challenge]</p>' ), 'a placed [challenge] form-tag suppresses the automatic widget' );
+	check( str_contains( $cf7->tag(), 'data-context="cf7_8"' ), 'the [challenge] form-tag renders the widget for its form' );
+	$GLOBALS['challenge_options']['cf7_all'] = 0;
+	WPCF7_ContactForm::$current = new WPCF7_ContactForm( 9 );
+	check( '<p><input type="submit"></p>' === $cf7->form_elements( '<p><input type="submit"></p>' ), 'tag-only mode leaves forms without [challenge] unprotected' );
+	WPCF7_Submission::$form = new WPCF7_ContactForm( 9 );
+	check( $cf7->validate( new WPCF7_Validation() )->is_valid(), 'tag-only mode accepts unprotected CF7 submissions' );
+	WPCF7_Submission::$form = new WPCF7_ContactForm( 10, [ 'challenge' ] );
+	$result = $cf7->validate( new WPCF7_Validation() );
+	check( isset( $result->invalid['form-challenge'] ), 'CF7 rejects a missing token on an opted-in form' );
+	$GLOBALS['challenge_options']['cf7_all'] = 1;
+	$GLOBALS['challenge_request'] = null;
+	$_POST = [ 'form_challenge_token' => 'cf7-unused' ];
+	check( ! $cf7->validate( new WPCF7_Validation( false ) )->invalid && null === $GLOBALS['challenge_request'], 'CF7 field errors do not spend the token' );
+	$GLOBALS['challenge_response'] = [ 'status' => 200, 'body' => [ 'success' => true, 'hostname' => 'example.org' ] ];
+	check( $cf7->validate( new WPCF7_Validation() )->is_valid(), 'CF7 accepts a verified token' );
+	$GLOBALS['challenge_response']['body']['success'] = false;
+	$_POST = [ 'form_challenge_token' => 'cf7-rejected' ];
+	check( ! $cf7->validate( new WPCF7_Validation() )->is_valid(), 'CF7 rejects a token the provider refuses' );
+	check( [ 'your-email' => 'a@example.org' ] === $cf7->posted_data( [ 'your-email' => 'a@example.org', 'form_challenge_token' => 'secret' ] ), 'CF7 mail and storage never receive the token' );
 	$_POST = [];
 	print "Provider, settings and integration verification checks passed.\n";
 }
